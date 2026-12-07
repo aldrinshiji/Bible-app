@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:convert';
 
 class BibleReaderScreen extends StatefulWidget {
   const BibleReaderScreen({super.key});
@@ -24,11 +25,32 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
 
   Set<String> bookmarkedVerses = {};
   Set<String> highlightedVerses = {};
+  Map<String, String> verseNotes = {};
 
   @override
   void initState() {
     super.initState();
     loadBookmarks();
+  }
+
+  // SAVE PERSONAL NOTE
+  Future<void> saveNote(String reference, String note) async {
+    final prefs = await SharedPreferences.getInstance();
+    final updatedNotes = Map<String, String>.from(verseNotes);
+
+    if (note.trim().isEmpty) {
+      updatedNotes.remove(reference);
+    } else {
+      updatedNotes[reference] = note.trim();
+    }
+
+    await prefs.setString('verseNotes', jsonEncode(updatedNotes));
+
+    if (!mounted) return;
+
+    setState(() {
+      verseNotes = updatedNotes;
+    });
   }
 
   // Load saved bookmarks
@@ -43,6 +65,13 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
 
       highlightedVerses =
           (prefs.getStringList('highlightedVerses') ?? []).toSet();
+      final savedNotes = prefs.getString('verseNotes');
+
+      if (savedNotes != null) {
+        verseNotes = Map<String, String>.from(
+          jsonDecode(savedNotes),
+        );
+      }
     });
   }
 
@@ -582,11 +611,70 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
     );
   }
 
-  // VERSE OPTIONS
-  void showVerseOptions(int verseNumber) {
+  // PERSONAL NOTE EDITOR
+  Future<void> showNoteEditor(String reference) async {
+    final controller = TextEditingController(
+      text: verseNotes[reference] ?? '',
+    );
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: cream,
+          title: Text(
+            verseNotes.containsKey(reference)
+                ? 'Edit Personal Note'
+                : 'Add Personal Note',
+            style: TextStyle(
+              color: forest,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            minLines: 3,
+            maxLines: 6,
+            decoration: const InputDecoration(
+              hintText: 'Write your thoughts or reflection...',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+              },
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                await saveNote(reference, controller.text);
+
+                if (!mounted || !dialogContext.mounted) return;
+
+                Navigator.of(dialogContext).pop();
+
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Personal note saved successfully!'),
+                  ),
+                );
+              },
+              child: const Text('Save Note'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+// VERSE OPTIONS
+  Future<void> showVerseOptions(int verseNumber) async {
     final reference = '$selectedBook $selectedChapter:$verseNumber';
 
-    showModalBottomSheet(
+    final action = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: cream,
       builder: (sheetContext) {
@@ -609,18 +697,8 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
                 ListTile(
                   leading: const Icon(Icons.bookmark_border),
                   title: const Text('Bookmark verse'),
-                  onTap: () async {
-                    Navigator.pop(sheetContext);
-
-                    await toggleBookmark(reference);
-
-                    if (!mounted) return;
-
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('$reference bookmark updated'),
-                      ),
-                    );
+                  onTap: () {
+                    Navigator.pop(sheetContext, 'bookmark');
                   },
                 ),
                 ListTile(
@@ -630,37 +708,31 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
                         ? 'Remove highlight'
                         : 'Highlight verse',
                   ),
-                  onTap: () async {
-                    Navigator.pop(sheetContext);
-
-                    await toggleHighlight(reference);
-
-                    if (!mounted) return;
-
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          highlightedVerses.contains(reference)
-                              ? '$reference highlighted!'
-                              : '$reference highlight removed!',
-                        ),
-                      ),
-                    );
+                  onTap: () {
+                    Navigator.pop(sheetContext, 'highlight');
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.edit_note),
+                  title: Text(
+                    verseNotes.containsKey(reference)
+                        ? 'Edit Personal Note'
+                        : 'Add Personal Note',
+                  ),
+                  subtitle: Text(
+                    verseNotes.containsKey(reference)
+                        ? 'Your note is saved'
+                        : 'Write your reflection',
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetContext, 'note');
                   },
                 ),
                 ListTile(
                   leading: const Icon(Icons.share_outlined),
                   title: const Text('Share verse'),
                   onTap: () {
-                    Navigator.pop(sheetContext);
-
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Share feature coming soon!',
-                        ),
-                      ),
-                    );
+                    Navigator.pop(sheetContext, 'share');
                   },
                 ),
               ],
@@ -669,6 +741,41 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
         );
       },
     );
+
+    // The bottom sheet has now completely closed.
+    if (!mounted) return;
+
+    if (action == 'note') {
+      await showNoteEditor(reference);
+    } else if (action == 'bookmark') {
+      await toggleBookmark(reference);
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$reference bookmark updated')),
+      );
+    } else if (action == 'highlight') {
+      await toggleHighlight(reference);
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            highlightedVerses.contains(reference)
+                ? '$reference highlighted!'
+                : '$reference highlight removed!',
+          ),
+        ),
+      );
+    } else if (action == 'share') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Share feature coming soon!'),
+        ),
+      );
+    }
   }
 
   // TRANSLATION OPTIONS

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'bible_reader_screen.dart';
+import 'my_library_screen.dart';
 
 void main() {
   runApp(const BibleApp());
@@ -270,11 +271,21 @@ class HomeScreen extends StatelessWidget {
                   ),
                   const SizedBox(width: 14),
                   Expanded(
-                    child: featureCard(
-                      Icons.favorite_border,
-                      'My Bookmarks',
-                      'Saved verses',
-                      sage,
+                    child: GestureDetector(
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const MyLibraryScreen(),
+                          ),
+                        );
+                      },
+                      child: featureCard(
+                        Icons.favorite_border,
+                        'My Library',
+                        'Bookmarks & Highlights',
+                        sage,
+                      ),
                     ),
                   ),
                 ],
