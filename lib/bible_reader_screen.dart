@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
+import 'package:flutter/services.dart';
 
 class BibleReaderScreen extends StatefulWidget {
   const BibleReaderScreen({super.key});
@@ -25,12 +26,110 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
 
   Set<String> bookmarkedVerses = {};
   Set<String> highlightedVerses = {};
+  String selectedTranslation = 'English';
   Map<String, String> verseNotes = {};
+  Map<String, dynamic> bibleData = {};
+  bool bibleLoading = true;
+
+  final Map<String, String> bookIds = {
+    'Genesis': 'GEN',
+    'Exodus': 'EXO',
+    'Leviticus': 'LEV',
+    'Numbers': 'NUM',
+    'Deuteronomy': 'DEU',
+    'Joshua': 'JOS',
+    'Judges': 'JDG',
+    'Ruth': 'RUT',
+    '1 Samuel': '1SA',
+    '2 Samuel': '2SA',
+    '1 Kings': '1KI',
+    '2 Kings': '2KI',
+    '1 Chronicles': '1CH',
+    '2 Chronicles': '2CH',
+    'Ezra': 'EZR',
+    'Nehemiah': 'NEH',
+    'Esther': 'EST',
+    'Job': 'JOB',
+    'Psalms': 'PSA',
+    'Proverbs': 'PRO',
+    'Ecclesiastes': 'ECC',
+    'Song of Solomon': 'SNG',
+    'Isaiah': 'ISA',
+    'Jeremiah': 'JER',
+    'Lamentations': 'LAM',
+    'Ezekiel': 'EZK',
+    'Daniel': 'DAN',
+    'Hosea': 'HOS',
+    'Joel': 'JOL',
+    'Amos': 'AMO',
+    'Obadiah': 'OBA',
+    'Jonah': 'JON',
+    'Micah': 'MIC',
+    'Nahum': 'NAM',
+    'Habakkuk': 'HAB',
+    'Zephaniah': 'ZEP',
+    'Haggai': 'HAG',
+    'Zechariah': 'ZEC',
+    'Malachi': 'MAL',
+    'Matthew': 'MAT',
+    'Mark': 'MRK',
+    'Luke': 'LUK',
+    'John': 'JHN',
+    'Acts': 'ACT',
+    'Romans': 'ROM',
+    '1 Corinthians': '1CO',
+    '2 Corinthians': '2CO',
+    'Galatians': 'GAL',
+    'Ephesians': 'EPH',
+    'Philippians': 'PHP',
+    'Colossians': 'COL',
+    '1 Thessalonians': '1TH',
+    '2 Thessalonians': '2TH',
+    '1 Timothy': '1TI',
+    '2 Timothy': '2TI',
+    'Titus': 'TIT',
+    'Philemon': 'PHM',
+    'Hebrews': 'HEB',
+    'James': 'JAS',
+    '1 Peter': '1PE',
+    '2 Peter': '2PE',
+    '1 John': '1JN',
+    '2 John': '2JN',
+    '3 John': '3JN',
+    'Jude': 'JUD',
+    'Revelation': 'REV',
+  };
+  Future<void> loadBibleData() async {
+    try {
+      final jsonString = await rootBundle.loadString('assets/bible/kjv.json');
+
+      final decodedData = jsonDecode(jsonString);
+
+      if (!mounted) return;
+
+      setState(() {
+        bibleData = Map<String, dynamic>.from(decodedData);
+        bibleLoading = false;
+      });
+
+      debugPrint('KJV Bible loaded: ${bibleData.length} books');
+    } catch (e) {
+      debugPrint('Error loading KJV Bible: $e');
+
+      if (!mounted) return;
+
+      setState(() {
+        bibleLoading = false;
+      });
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+
     loadBookmarks();
+    loadBibleData();
   }
 
   // SAVE PERSONAL NOTE
@@ -476,18 +575,41 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
     );
   }
 
-  // VERSE READER SCREEN
+// VERSE READER SCREEN
   Widget readerView() {
-    final List<String> demoVerses = [
-      'This is a demonstration of the first verse.',
-      'This is a demonstration of the second verse.',
-      'This is a demonstration of the third verse.',
-      'This is a demonstration of the fourth verse.',
-      'This is a demonstration of the fifth verse.',
-    ];
+    if (bibleLoading) {
+      return Center(
+        child: CircularProgressIndicator(color: forest),
+      );
+    }
+
+    final bookId = bookIds[selectedBook];
+
+    if (bookId == null || !bibleData.containsKey(bookId)) {
+      return const Center(
+        child: Text('Bible book not found.'),
+      );
+    }
+
+    final bookData = bibleData[bookId];
+
+    final chapterData = bookData[selectedChapter.toString()];
+
+    if (chapterData == null) {
+      return const Center(
+        child: Text('Chapter not found.'),
+      );
+    }
+
+    final verseEntries = (chapterData as Map).entries.toList();
+
+    verseEntries.sort(
+      (a, b) => int.parse(a.key).compareTo(int.parse(b.key)),
+    );
 
     return Column(
       children: [
+        // CHAPTER HEADER
         Container(
           margin: const EdgeInsets.all(18),
           padding: const EdgeInsets.all(16),
@@ -506,23 +628,32 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
                   fontSize: 19,
                 ),
               ),
-              IconButton(
-                icon: Icon(Icons.language, color: forest),
+              TextButton.icon(
                 onPressed: showTranslationOptions,
+                icon: Icon(Icons.language, color: forest),
+                label: Text(
+                  selectedTranslation,
+                  style: TextStyle(color: forest),
+                ),
               ),
             ],
           ),
         ),
+
+        // ACTUAL BIBLE VERSES
         Expanded(
           child: ListView.builder(
             padding: const EdgeInsets.symmetric(horizontal: 18),
-            itemCount: demoVerses.length,
+            itemCount: verseEntries.length,
             itemBuilder: (context, index) {
-              final verseNumber = index + 1;
+              final verseNumber = int.parse(verseEntries[index].key);
+
+              final verseText = verseEntries[index].value.toString();
 
               final reference = '$selectedBook $selectedChapter:$verseNumber';
 
               final isBookmarked = bookmarkedVerses.contains(reference);
+
               final isHighlighted = highlightedVerses.contains(reference);
 
               return Card(
@@ -541,10 +672,10 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
                     ),
                   ),
                   title: Text(
-                    demoVerses[index],
+                    verseText,
                     style: TextStyle(
                       color: forest,
-                      height: 1.5,
+                      height: 1.6,
                       fontSize: 16,
                     ),
                   ),
@@ -577,6 +708,8 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
             },
           ),
         ),
+
+        // CHAPTER NAVIGATION
         Padding(
           padding: const EdgeInsets.all(18),
           child: Row(
@@ -800,20 +933,46 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                const ListTile(
-                  leading: Icon(Icons.language),
-                  title: Text('English'),
-                  subtitle: Text('Integration pending'),
+                ListTile(
+                  leading: Icon(
+                    Icons.language,
+                    color: forest,
+                  ),
+                  title: const Text('English'),
+                  subtitle: const Text('English Bible'),
+                  trailing: selectedTranslation == 'English'
+                      ? Icon(Icons.check_circle, color: forest)
+                      : null,
+                  onTap: () {
+                    setState(() {
+                      selectedTranslation = 'English';
+                    });
+
+                    Navigator.pop(sheetContext);
+                  },
                 ),
-                const ListTile(
-                  leading: Icon(Icons.language),
-                  title: Text('Tamil – BSI Old Version'),
-                  subtitle: Text('Licence and integration pending'),
-                ),
-                const ListTile(
-                  leading: Icon(Icons.language),
-                  title: Text('Malayalam'),
-                  subtitle: Text('Integration pending'),
+                ListTile(
+                  leading: Icon(
+                    Icons.language,
+                    color: sage,
+                  ),
+                  title: const Text('Tamil – BSI Old Version'),
+                  subtitle: const Text('Available after licensing'),
+                  trailing: const Icon(
+                    Icons.lock_outline,
+                    color: Colors.grey,
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Tamil Bible text will be enabled after licensing.',
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
