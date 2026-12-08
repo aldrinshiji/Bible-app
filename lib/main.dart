@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'bible_reader_screen.dart';
 import 'my_library_screen.dart';
+import 'appearance_settings_screen.dart';
 
 void main() {
   runApp(const BibleApp());
@@ -320,6 +321,15 @@ class HomeScreen extends StatelessWidget {
               context,
               MaterialPageRoute(
                 builder: (context) => const BibleReaderScreen(),
+              ),
+            );
+          }
+
+          if (index == 3) {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const AppearanceSettingsScreen(),
               ),
             );
           }
