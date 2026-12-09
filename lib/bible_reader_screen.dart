@@ -126,6 +126,19 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
     }
   }
 
+  Future<void> openAppearanceSettings() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const AppearanceSettingsScreen(),
+      ),
+    );
+
+    if (!mounted) return;
+
+    await loadAppearanceSettings();
+  }
+
   String appearanceTheme = 'Ivory Cream';
   String appearanceFont = 'Lora';
 
@@ -312,6 +325,22 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
     });
   }
 
+  final ScrollController _readerScrollController = ScrollController();
+
+  double _readerCollapseProgress = 0.0;
+
+  void _handleReaderScroll() {
+    if (!_readerScrollController.hasClients) return;
+
+    final progress = (_readerScrollController.offset / 150).clamp(0.0, 1.0);
+
+    if ((_readerCollapseProgress - progress).abs() > 0.01) {
+      setState(() {
+        _readerCollapseProgress = progress;
+      });
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -319,6 +348,15 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
     loadBookmarks();
     loadBibleData();
     loadAppearanceSettings();
+
+    _readerScrollController.addListener(_handleReaderScroll);
+  }
+
+  @override
+  void dispose() {
+    _readerScrollController.removeListener(_handleReaderScroll);
+    _readerScrollController.dispose();
+    super.dispose();
   }
 
   // SAVE PERSONAL NOTE
@@ -561,59 +599,45 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: readerBackground,
-      appBar: AppBar(
-        backgroundColor: readerBackground,
-        elevation: 0,
-        leading: showReader || showChapters
-            ? IconButton(
-                icon: Icon(Icons.arrow_back, color: forest),
-                onPressed: () {
-                  setState(() {
-                    if (showReader) {
-                      showReader = false;
-                    } else {
-                      showChapters = false;
-                    }
-                  });
-                },
-              )
-            : null,
-        title: Text(
-          showReader
-              ? '$selectedBook $selectedChapter'
-              : showChapters
-                  ? selectedBook
-                  : 'Holy Bible',
-          style: TextStyle(
-            color: forest,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        actions: [
-          IconButton(
-            icon: Icon(Icons.tune, color: forest),
-            tooltip: 'Appearance Settings',
-            onPressed: () async {
-              await Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const AppearanceSettingsScreen(),
-                ),
-              );
 
-              // Reload settings when returning
-              if (!mounted) return;
-              await loadAppearanceSettings();
-            },
-          ),
-          if (!showReader && !showChapters)
-            IconButton(
-              icon: Icon(Icons.bookmarks_outlined, color: forest),
-              tooltip: 'Saved bookmarks',
-              onPressed: showSavedBookmarks,
+      // NO APP BAR WHILE READING
+      appBar: showReader
+          ? null
+          : AppBar(
+              backgroundColor: readerBackground,
+              elevation: 0,
+              leading: showChapters
+                  ? IconButton(
+                      icon: Icon(Icons.arrow_back, color: forest),
+                      onPressed: () {
+                        setState(() {
+                          showChapters = false;
+                        });
+                      },
+                    )
+                  : null,
+              title: Text(
+                showChapters ? selectedBook : 'Holy Bible',
+                style: TextStyle(
+                  color: forest,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              actions: [
+                IconButton(
+                  icon: Icon(Icons.tune, color: forest),
+                  tooltip: 'Appearance Settings',
+                  onPressed: openAppearanceSettings,
+                ),
+                if (!showChapters)
+                  IconButton(
+                    icon: Icon(Icons.bookmarks_outlined, color: forest),
+                    tooltip: 'Saved bookmarks',
+                    onPressed: showSavedBookmarks,
+                  ),
+              ],
             ),
-        ],
-      ),
+
       body: showReader
           ? readerView()
           : showChapters
@@ -824,6 +848,7 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
+            // PERSONAL NOTE
             actionButton(
               Icons.edit_note,
               'Note',
@@ -831,6 +856,8 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
                 showNoteEditor(reference);
               },
             ),
+
+            // BOOKMARK
             actionButton(
               bookmarkedVerses.contains(reference)
                   ? Icons.bookmark
@@ -840,6 +867,20 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
                 await toggleBookmark(reference);
               },
             ),
+
+            // HIGHLIGHT
+            actionButton(
+              highlightedVerses.contains(reference)
+                  ? Icons.highlight
+                  : Icons.highlight_outlined,
+              highlightedVerses.contains(reference)
+                  ? 'Highlighted'
+                  : 'Highlight',
+              () async {
+                await toggleHighlight(reference);
+              },
+            ),
+            // SHARE
             actionButton(
               Icons.share_outlined,
               'Share',
@@ -851,6 +892,8 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
                 );
               },
             ),
+
+            // COPY
             actionButton(
               Icons.copy_outlined,
               'Copy',
@@ -876,7 +919,7 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
     );
   }
 
-// VERSE READER SCREEN
+// SMOOTH COLLAPSING BIBLE READER
   Widget readerView() {
     if (bibleLoading) {
       return Center(
@@ -907,172 +950,355 @@ class _BibleReaderScreenState extends State<BibleReaderScreen> {
       (a, b) => int.parse(a.key).compareTo(int.parse(b.key)),
     );
 
-    return Column(
+    return Stack(
       children: [
-        // CHAPTER HEADER
-        Container(
-          margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          padding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 12,
-          ),
-          decoration: BoxDecoration(
-            color: readerCard,
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                '$selectedBook $selectedChapter',
-                style: TextStyle(
-                  color: readerText,
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              TextButton.icon(
-                onPressed: showTranslationOptions,
-                icon: Icon(
-                  Icons.language,
-                  color: readerText,
-                ),
-                label: Text(
-                  selectedTranslation,
-                  style: TextStyle(color: readerText),
-                ),
-              ),
-            ],
-          ),
-        ),
+        // SCROLLABLE BIBLE READER
+        CustomScrollView(
+          controller: _readerScrollController,
+          physics: const BouncingScrollPhysics(),
+          slivers: [
+            // LARGE CHAPTER HEADING
+            SliverToBoxAdapter(
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(20, 65, 20, 28),
+                child: Column(
+                  children: [
+                    Text(
+                      '$selectedBook $selectedChapter',
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.playfairDisplay(
+                        color: readerText,
+                        fontSize: 42,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
 
-        // SELECTED VERSE ACTIONS
-        selectedVerseActions(),
+                    const SizedBox(height: 8),
 
-        // BIBLE VERSES WITHOUT INDIVIDUAL CARDS
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-            itemCount: verseEntries.length,
-            itemBuilder: (context, index) {
-              final verseNumber = int.parse(verseEntries[index].key);
+                    Text(
+                      'CHAPTER $selectedChapter',
+                      style: TextStyle(
+                        color: readerAccent,
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 4,
+                      ),
+                    ),
 
-              final verseText = verseEntries[index].value.toString();
+                    const SizedBox(height: 22),
 
-              final reference = '$selectedBook $selectedChapter:$verseNumber';
-
-              final isBookmarked = bookmarkedVerses.contains(reference);
-
-              final isHighlighted = highlightedVerses.contains(reference);
-
-              final isSelected = selectedVerseReference == reference;
-
-              return GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onTap: () {
-                  setState(() {
-                    if (isSelected) {
-                      selectedVerseReference = null;
-                      selectedVerseText = null;
-                    } else {
-                      selectedVerseReference = reference;
-                      selectedVerseText = verseText;
-                    }
-                  });
-                },
-                child: Container(
-                  width: double.infinity,
-                  margin: EdgeInsets.only(
-                    bottom: appearanceSpacing,
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 7,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isHighlighted
-                        ? readerAccent.withOpacity(0.22)
-                        : isSelected
-                            ? readerAccent.withOpacity(0.12)
-                            : Colors.transparent,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: 27,
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 3),
-                          child: Text(
-                            '$verseNumber',
-                            style: TextStyle(
-                              color: readerAccent,
-                              fontSize: appearanceFontSize * 0.8,
-                              fontWeight: FontWeight.bold,
+                    // TRANSLATION SELECTOR
+                    GestureDetector(
+                      onTap: showTranslationOptions,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 25,
+                          vertical: 15,
+                        ),
+                        decoration: BoxDecoration(
+                          color: readerCard,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.language,
+                              color: readerText,
                             ),
-                          ),
+                            const SizedBox(width: 10),
+                            Text(
+                              selectedTranslation,
+                              style: TextStyle(
+                                color: readerText,
+                                fontSize: 17,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      Expanded(
-                        child: Text(
-                          verseText,
-                          textAlign: appearanceJustify
-                              ? TextAlign.justify
-                              : TextAlign.left,
-                          style: readerVerseStyle,
-                        ),
-                      ),
-                      if (isBookmarked)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 5),
-                          child: Icon(
-                            Icons.bookmark,
-                            size: 17,
-                            color: readerAccent,
-                          ),
-                        ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              );
-            },
+              ),
+            ),
+
+            // VERSE ACTIONS
+            SliverToBoxAdapter(
+              child: selectedVerseActions(),
+            ),
+
+            // BIBLE VERSES
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 110),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    final verseNumber = int.parse(verseEntries[index].key);
+
+                    final verseText = verseEntries[index].value.toString();
+
+                    final reference =
+                        '$selectedBook $selectedChapter:$verseNumber';
+
+                    final isBookmarked = bookmarkedVerses.contains(reference);
+
+                    final isHighlighted = highlightedVerses.contains(reference);
+
+                    final isSelected = selectedVerseReference == reference;
+
+                    return GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: () {
+                        setState(() {
+                          if (isSelected) {
+                            selectedVerseReference = null;
+                            selectedVerseText = null;
+                          } else {
+                            selectedVerseReference = reference;
+                            selectedVerseText = verseText;
+                          }
+                        });
+                      },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        width: double.infinity,
+                        margin: EdgeInsets.only(
+                          bottom: appearanceSpacing,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 9,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isHighlighted
+                              ? readerAccent.withOpacity(0.22)
+                              : isSelected
+                                  ? readerAccent.withOpacity(0.12)
+                                  : Colors.transparent,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // VERSE NUMBER
+                            SizedBox(
+                              width: 30,
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  '$verseNumber',
+                                  style: TextStyle(
+                                    color: readerAccent,
+                                    fontSize: appearanceFontSize * 0.85,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ),
+
+                            // VERSE TEXT
+                            Expanded(
+                              child: Text(
+                                verseText,
+                                textAlign: appearanceJustify
+                                    ? TextAlign.justify
+                                    : TextAlign.left,
+                                style: readerVerseStyle,
+                              ),
+                            ),
+
+                            // BOOKMARK INDICATOR
+                            if (isBookmarked)
+                              Padding(
+                                padding: const EdgeInsets.only(left: 5),
+                                child: Icon(
+                                  Icons.bookmark,
+                                  size: 17,
+                                  color: readerAccent,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                  childCount: verseEntries.length,
+                ),
+              ),
+            ),
+          ],
+        ),
+        // FLOATING BACK BUTTON
+        Positioned(
+          top: 5,
+          left: 15,
+          child: Material(
+            color: readerCard,
+            borderRadius: BorderRadius.circular(30),
+            elevation: 1,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(30),
+              onTap: () {
+                setState(() {
+                  showReader = false;
+                  selectedVerseReference = null;
+                  selectedVerseText = null;
+                  _readerCollapseProgress = 0;
+                });
+
+                if (_readerScrollController.hasClients) {
+                  _readerScrollController.jumpTo(0);
+                }
+              },
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Icon(
+                  Icons.arrow_back,
+                  color: readerText,
+                  size: 23,
+                ),
+              ),
+            ),
           ),
         ),
 
-        // CHAPTER NAVIGATION
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              ElevatedButton.icon(
-                onPressed: selectedChapter > 1
-                    ? () {
-                        setState(() {
-                          selectedChapter--;
-                          selectedVerseReference = null;
-                          selectedVerseText = null;
-                        });
-                      }
-                    : null,
-                icon: const Icon(Icons.arrow_back),
-                label: const Text('Previous'),
+// FLOATING COLLAPSING CHAPTER TITLE
+        Positioned(
+          top: 8,
+          left: 65,
+          right: 65,
+          child: IgnorePointer(
+            child: AnimatedSlide(
+              offset: _readerCollapseProgress > 0.05
+                  ? Offset.zero
+                  : const Offset(0, -0.4),
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              child: AnimatedOpacity(
+                opacity: _readerCollapseProgress,
+                duration: const Duration(milliseconds: 180),
+                child: Container(
+                  height: 40,
+                  alignment: Alignment.center,
+                  child: Text(
+                    '$selectedBook $selectedChapter',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.playfairDisplay(
+                      color: readerText,
+                      fontSize: 21,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
               ),
-              ElevatedButton.icon(
-                onPressed: selectedChapter < (chapterCounts[selectedBook] ?? 1)
-                    ? () {
-                        setState(() {
-                          selectedChapter++;
-                          selectedVerseReference = null;
-                          selectedVerseText = null;
-                        });
-                      }
-                    : null,
-                icon: const Icon(Icons.arrow_forward),
-                label: const Text('Next'),
+            ),
+          ),
+        ),
+
+// FLOATING SETTINGS BUTTON
+        Positioned(
+          top: 5,
+          right: 15,
+          child: Material(
+            color: readerCard,
+            borderRadius: BorderRadius.circular(30),
+            elevation: 1,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(30),
+              onTap: openAppearanceSettings,
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Icon(
+                  Icons.tune,
+                  color: readerText,
+                  size: 23,
+                ),
               ),
-            ],
+            ),
+          ),
+        ),
+
+        // FLOATING PREVIOUS / NEXT BUTTONS
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  // PREVIOUS
+                  ElevatedButton.icon(
+                    onPressed: selectedChapter > 1
+                        ? () {
+                            setState(() {
+                              selectedChapter--;
+                              selectedVerseReference = null;
+                              selectedVerseText = null;
+                              _readerCollapseProgress = 0;
+                            });
+
+                            _readerScrollController.jumpTo(0);
+                          }
+                        : null,
+                    icon: const Icon(Icons.arrow_back),
+                    label: const Text('Previous'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: readerCard,
+                      foregroundColor: readerText,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 17,
+                        vertical: 13,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(30),
+                      ),
+                    ),
+                  ),
+
+                  // NEXT
+                  ElevatedButton.icon(
+                    onPressed:
+                        selectedChapter < (chapterCounts[selectedBook] ?? 1)
+                            ? () {
+                                setState(() {
+                                  selectedChapter++;
+                                  selectedVerseReference = null;
+                                  selectedVerseText = null;
+                                  _readerCollapseProgress = 0;
+                                });
+
+                                _readerScrollController.jumpTo(0);
+                              }
+                            : null,
+                    icon: const Icon(Icons.arrow_forward),
+                    label: const Text('Next'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: readerCard,
+                      foregroundColor: readerText,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 17,
+                        vertical: 13,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(30),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ],
